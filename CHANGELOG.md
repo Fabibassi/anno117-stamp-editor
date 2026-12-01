@@ -2,6 +2,16 @@
 
 All notable changes to the Anno 117 Stamp Editor are documented here.
 
+## [0.2.6] — 2026-12-01
+
+### Fixed
+
+- Field relocate / arrow-nudge no longer drops tiles after erase (connectivity filter skipped on re-paint)
+- Clipboard rotate (R / Shift+R) matches world Y-up, same as selection rotate
+- Selection-group recall drops stale road/field cells that no longer exist
+- Arrow-nudge with only roads selected shows a status hint instead of a silent no-op
+- Library error strings and pack/stamp copy suffixes follow English defaults / UI language
+
 ## [0.2.5] — 2026-11-22
 
 ### Added

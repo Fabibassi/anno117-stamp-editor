@@ -282,7 +282,8 @@ pub fn append_blank_stamp(
 }
 
 /// Duplicate a stamp entry inside the same pack.
-pub fn duplicate_stamp(path: &Path, name: &str) -> Result<OpenStamp, PackError> {
+/// `copy_suffix` is the language-specific label appended to the name (e.g. "Kopie" / "copy").
+pub fn duplicate_stamp(path: &Path, name: &str, copy_suffix: &str) -> Result<OpenStamp, PackError> {
     let mut pack = load_pack(path)?;
     let Some(src) = pack.stamps.iter().find(|s| s.name == name).cloned() else {
         return Err(PackError::Io(std::io::Error::new(
@@ -291,7 +292,7 @@ pub fn duplicate_stamp(path: &Path, name: &str) -> Result<OpenStamp, PackError> 
         )));
     };
     let mut copy = src;
-    copy.name = unique_stamp_name(&pack, &format!("{} Kopie", name));
+    copy.name = unique_stamp_name(&pack, &format!("{name} {copy_suffix}"));
     copy.creation_time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

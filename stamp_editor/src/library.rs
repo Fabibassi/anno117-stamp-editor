@@ -332,14 +332,14 @@ pub fn mirror_pack_to_game(
     pack_path: &Path,
 ) -> Result<PathBuf, String> {
     if !pack_path.is_file() {
-        return Err("Pack-Datei fehlt".into());
+        return Err("Pack file missing".into());
     }
     let rel = pack_path
         .strip_prefix(library_root)
         .map(|p| p.to_path_buf())
         .map_err(|_| {
             format!(
-                "Pack liegt nicht unter der Bibliothek: {}",
+                "Pack is not under the library: {}",
                 pack_path.display()
             )
         })?;
@@ -658,7 +658,7 @@ pub fn move_pack_to_folder(src: &Path, dest_dir: &Path) -> Result<PathBuf, Strin
     let name = src
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
-        .ok_or_else(|| "Ungültiger Pack-Pfad".to_string())?;
+        .ok_or_else(|| "Invalid pack path".to_string())?;
     let mut dest = dest_dir.join(&name);
     if dest == src {
         return Ok(src.to_path_buf());
@@ -677,11 +677,11 @@ pub fn move_pack_to_folder(src: &Path, dest_dir: &Path) -> Result<PathBuf, Strin
 /// Delete an empty library folder.
 pub fn delete_library_folder(path: &Path) -> Result<(), String> {
     if !path.is_dir() {
-        return Err("Kein Ordner".into());
+        return Err("Not a folder".into());
     }
     let mut entries = fs::read_dir(path).map_err(|e| e.to_string())?;
     if entries.next().is_some() {
-        return Err("Ordner ist nicht leer".into());
+        return Err("Folder is not empty".into());
     }
     fs::remove_dir(path).map_err(|e| e.to_string())
 }
@@ -692,7 +692,7 @@ pub fn copy_pack_file(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Pack".into());
-    let dest = unique_json_path(dest_dir, &format!("{stem} Kopie"));
+    let dest = unique_json_path(dest_dir, &format!("{stem} copy"));
     fs::copy(src, &dest).map_err(|e| e.to_string())?;
     Ok(dest)
 }

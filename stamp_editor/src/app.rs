@@ -1674,7 +1674,8 @@ impl StampEditorApp {
                 }
             }
             LibraryAction::DuplicateStamp { pack, name } => {
-                match duplicate_stamp(&pack, &name) {
+                let suffix = self.t("lib.copy_suffix");
+                match duplicate_stamp(&pack, &name, &suffix) {
                     Ok(open) => {
                         self.refresh_library();
                         let path = open.pack_path.clone();
@@ -4303,7 +4304,10 @@ impl StampEditorApp {
         n
     }
 
-    fn paint_field_cells(&mut self, cells: &[(i32, i32, u64, u32)]) -> usize {
+    /// Paint field cells. When `require_connect` is false (relocate/nudge), skip the
+    /// farm-adjacency filter — erase-then-paint would otherwise drop every tile that
+    /// only stayed linked through the cells just erased.
+    fn paint_field_cells(&mut self, cells: &[(i32, i32, u64, u32)], require_connect: bool) -> usize {
         if cells.is_empty() {
             return 0;
         }
@@ -4335,6 +4339,11 @@ impl StampEditorApp {
                     blocked.insert((c.x, c.y));
                 }
             }
+            let connect = if require_connect {
+                Some(&seeds)
+            } else {
+                None
+            };
             n += apply_field_tiles(
                 &mut open.stamp,
                 *owner,
@@ -4342,7 +4351,7 @@ impl StampEditorApp {
                 list,
                 true,
                 &blocked,
-                Some(&seeds),
+                connect,
             );
         }
         if n > 0 {
@@ -4388,7 +4397,7 @@ impl StampEditorApp {
             self.push_history();
         }
         let erased = self.erase_field_cells(&origins);
-        let added = self.paint_field_cells(&painted);
+        let added = self.paint_field_cells(&painted, false);
         if erased > 0 || added > 0 {
             if let Some(open) = self.open.as_mut() {
                 open.dirty = true;
@@ -5214,14 +5223,14 @@ impl StampEditorApp {
         for c in &mut self.clipboard {
             c.direction = rot(c.direction);
             let (dx, dy) = (c.dtx as f32 - cx, c.dty as f32 - cy);
-            // Screen-space TL deltas are Y-down, so CW = (dx,dy)->(-dy,dx).
-            let (rx, ry) = if reverse { (dy, -dx) } else { (-dy, dx) };
+            // Same world Y-up convention as rotate_group: CW = (dx,dy)->(dy,-dx).
+            let (rx, ry) = if reverse { (-dy, dx) } else { (dy, -dx) };
             c.dtx = (cx + rx).round() as i32;
             c.dty = (cy + ry).round() as i32;
         }
         for r in &mut self.clipboard_roads {
             let (dx, dy) = (r.dx as f32 - cx, r.dy as f32 - cy);
-            let (rx, ry) = if reverse { (dy, -dx) } else { (-dy, dx) };
+            let (rx, ry) = if reverse { (-dy, dx) } else { (dy, -dx) };
             r.dx = (cx + rx).round() as i32;
             r.dy = (cy + ry).round() as i32;
         }
@@ -5246,7 +5255,7 @@ impl StampEditorApp {
         self.status = self.tf("status.group_saved", &[("slot", &slot.to_string())]);
     }
 
-    /// Recall a previously stored selection group, filtering out stale indices.
+    /// Recall a previously stored selection group, filtering out stale indices/cells.
     fn recall_selection_group(&mut self, slot: usize) {
         let Some(group) = self.selection_groups[slot].clone() else {
             self.status = self.tf("status.group_empty", &[("slot", &slot.to_string())]);
@@ -5254,7 +5263,33 @@ impl StampEditorApp {
         };
         let max_idx = self.open.as_ref().map(|o| o.stamp.buildings.len()).unwrap_or(0);
         let valid: Vec<usize> = group.buildings.into_iter().filter(|&i| i < max_idx).collect();
-        self.set_canvas_selection_full(valid, group.roads, group.fields);
+        let road_ok: HashSet<(i32, i32)> = self.coverage.roads.keys().map(|c| (c.x, c.y)).collect();
+        let field_ok: HashSet<(i32, i32)> = self
+            .open
+            .as_ref()
+            .map(|o| {
+                o.stamp
+                    .polygon_cells
+                    .iter()
+                    .map(|c| (c.x, c.y))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let roads: Vec<(i32, i32)> = group
+            .roads
+            .into_iter()
+            .filter(|c| road_ok.contains(c))
+            .collect();
+        let fields: Vec<(i32, i32)> = group
+            .fields
+            .into_iter()
+            .filter(|c| field_ok.contains(c))
+            .collect();
+        if valid.is_empty() && roads.is_empty() && fields.is_empty() {
+            self.status = self.tf("status.group_empty", &[("slot", &slot.to_string())]);
+            return;
+        }
+        self.set_canvas_selection_full(valid, roads, fields);
         self.status = self.tf("status.group_recalled", &[("slot", &slot.to_string())]);
         self.refresh_coverage();
     }
@@ -5824,6 +5859,9 @@ impl StampEditorApp {
         let has_fields = !self.selected_fields.is_empty();
         // Roads aren't nudged (they require per-cell GUID rewrites); buildings + fields only.
         if indices.is_empty() && !has_fields {
+            if !self.selected_roads.is_empty() {
+                self.status = self.t("status.nudge_roads_unsupported").into();
+            }
             return;
         }
         self.push_history();
@@ -5848,7 +5886,7 @@ impl StampEditorApp {
                 }
             }
         }
-        // Fields: erase + repaint shifted cells.
+        // Fields: erase + repaint shifted cells (no connect filter — see paint_field_cells).
         if has_fields {
             let cells: Vec<(i32, i32)> = self.selected_fields.iter().copied().collect();
             let painted: Vec<(i32, i32, u64, u32)> = cells
@@ -5856,23 +5894,27 @@ impl StampEditorApp {
                 .filter_map(|&(x, y)| self.field_cell_meta(x, y).map(|(o, g)| (x + dx, y + dy, o, g)))
                 .collect();
             let erased = self.erase_field_cells(&cells);
-            let added = self.paint_field_cells(&painted);
+            let added = self.paint_field_cells(&painted, false);
             if erased > 0 || added > 0 {
                 self.selected_fields = painted.iter().map(|&(x, y, _, _)| (x, y)).collect();
                 changed = true;
             }
         }
-        if changed {
-            if let Some(open) = self.open.as_mut() {
-                open.dirty = true;
+        if !changed {
+            if indices.is_empty() && !self.selected_roads.is_empty() && !has_fields {
+                self.status = self.t("status.nudge_roads_unsupported").into();
             }
-            self.schedule_autosave();
-            self.status = self.tf(
-                "status.nudged",
-                &[("dx", &dx.to_string()), ("dy", &dy.to_string())],
-            );
-            self.refresh_coverage();
+            return;
         }
+        if let Some(open) = self.open.as_mut() {
+            open.dirty = true;
+        }
+        self.schedule_autosave();
+        self.status = self.tf(
+            "status.nudged",
+            &[("dx", &dx.to_string()), ("dy", &dy.to_string())],
+        );
+        self.refresh_coverage();
     }
 
     fn world_to_screen(&self, rect: Rect, x: f32, y: f32) -> Pos2 {
